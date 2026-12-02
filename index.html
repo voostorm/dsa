@@ -81,6 +81,7 @@
     .reset-btn:hover{color:#ecf3ff;background:#323133}
     .editor-area{overflow:auto;overscroll-behavior:contain;touch-action:pan-y}
     .code-stack{padding:20px 23px;min-height:100%}
+    .assembled-lines{display:grid;grid-auto-rows:30px;justify-items:start}
     .fixed-line,.assembled-line{height:30px;line-height:30px;white-space:pre}
     .fixed-line{color:#d4d4d4;user-select:none}
     .assembled-line{width:max-content;max-width:none;min-width:0;padding:0 6px;border-radius:6px;cursor:grab;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;touch-action:none;color:#d4d4d4;box-sizing:content-box}
@@ -195,6 +196,7 @@
       placed.forEach(function(id,i){
         var piece=pieceById(id),line=document.createElement("div");
         line.className="assembled-line code-font";line.dataset.id=id;line.setAttribute("role","listitem");
+        line.style.gridRow=String(i+1);
         line.style.marginLeft=(4*indentLevel(id))+"ch";
         line.setAttribute("tabindex","0");line.setAttribute("aria-label","Python line "+(i+1)+": "+piece.text.trim()+". Drag to reorder and adjust indentation, right click or press Delete to return to bank.");
         var content=document.createElement("span");content.className="code-text";content.innerHTML=colorize(piece.text.trimStart());
@@ -205,7 +207,7 @@
           var index=placed.indexOf(id);
           if(e.key==="Delete"||e.key==="Backspace"){e.preventDefault();returnPiece(id);}
           else if(e.key==="ArrowUp"&&index>0){e.preventDefault();movePiece(id,index-1);focusPiece(id);}
-          else if(e.key==="ArrowDown"&&index<placed.length-1){e.preventDefault();movePiece(id,index+1);focusPiece(id);}
+          else if(e.key==="ArrowDown"&&index<placed.length-1){e.preventDefault();var next=placed[index+1];delete placed[index+1];movePiece(id,index+1);if(next!==undefined)movePiece(next,index);focusPiece(id);}
         });
         board.appendChild(line);
       });
@@ -224,14 +226,20 @@
     }
     function focusPiece(id){var line=board.querySelector('[data-id="'+id+'"]');if(line)line.focus();}
     function movePiece(id,index,level){
-      var had=placed.includes(id),rest=placed.filter(function(p){return p!==id;});
-      if(!had&&rest.length===placed.length&& !pieces.some(function(p){return p.id===id;}))return;
-      rest.splice(Math.max(0,Math.min(index,rest.length)),0,id);
-      placed=rest;if(level!==undefined)indents[id]=level;renderBoard();setFeedback("","");
+      var old=placed.indexOf(id);
+      if(old!==-1)delete placed[old];
+      // Shift only the occupied run, leaving later anchors in place.
+      var free=index;
+      while(placed[free]!==undefined)free++;
+      for(var row=free;row>index;row--)placed[row]=placed[row-1];
+      placed[index]=id;
+      trimEmptyTail();
+      if(level!==undefined)indents[id]=level;renderBoard();setFeedback("","");
     }
+    function trimEmptyTail(){while(placed.length && placed[placed.length-1]===undefined)placed.length--;}
     function returnPiece(id){
       if(!placed.includes(id))return;
-      placed=placed.filter(function(p){return p!==id;});delete indents[id];renderBoard();setFeedback("","");
+      delete placed[placed.indexOf(id)];trimEmptyTail();delete indents[id];renderBoard();setFeedback("","");
     }
     function resetPuzzle(){
       cancelDrag();
@@ -241,20 +249,15 @@
     function over(element,x,y){
       var r=element.getBoundingClientRect();return x>=r.left&&x<=r.right&&y>=r.top&&y<=r.bottom;
     }
-    function insertIndex(y,excludingId){
-      var rows=Array.from(board.children).filter(function(el){return Number(el.dataset.id)!==excludingId;});
-      var index=0;for(var i=0;i<rows.length;i++){var r=rows[i].getBoundingClientRect();if(y>=r.top+r.height/2)index++;}
-      return index;
+    function insertIndex(y){
+      return Math.max(0,Math.floor((y-board.getBoundingClientRect().top)/fixed.getBoundingClientRect().height));
     }
     function hideGuides(){
       guide.style.display="none";indentGuide.style.display="none";area.classList.remove("drag-over");
     }
     function showGuide(y,source,id){
       if(!over(area,active.x,active.y)){hideGuides();return;}
-      var index=insertIndex(y,source==="editor"?id:null);
-      var rows=Array.from(board.children).filter(function(el){return Number(el.dataset.id)!==(source==="editor"?id:null);});
-      var anchor=rows[index];
-      var top=anchor?anchor.getBoundingClientRect().top:rows.length?rows[rows.length-1].getBoundingClientRect().bottom:fixed.getBoundingClientRect().bottom;
+      var top=board.getBoundingClientRect().top+insertIndex(y)*fixed.getBoundingClientRect().height;
       var rect=area.getBoundingClientRect();
       var level=snappedLevel(active.x,active.grabOffset);
       var targetX=codeOrigin()+level*indentStep();
@@ -323,7 +326,7 @@
       if(!active||e.pointerId!==active.pointerId)return;
       var snapshot=active,wasDragging=snapshot.started,x=e.clientX,y=e.clientY;
       var inEditor=over(area,x,y),inBank=over(bank,x,y);
-      var index=inEditor?insertIndex(y,snapshot.source==="editor"?snapshot.id:null):null;
+      var index=inEditor?insertIndex(y):null;
       var level=inEditor?snappedLevel(x,snapshot.grabOffset):null;
       cancelDrag();
       if(!wasDragging)return;
